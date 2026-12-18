@@ -24,7 +24,7 @@ trait HasQueueValidation
      */
     protected function validatePriority(string $priority): void
     {
-        if (! preg_match('/^[a-z_-]+$/', $priority)) {
+        if (! preg_match('/\A[a-z_-]+\z/', $priority)) {
             throw QueueException::forIncorrectPriorityFormat();
         }
 
@@ -52,7 +52,7 @@ trait HasQueueValidation
      */
     protected function validateQueue(string $queue): void
     {
-        if (! preg_match('/^[a-z0-9_-]+$/', $queue)) {
+        if (! preg_match('/\A[a-z0-9_-]+\z/', $queue)) {
             throw QueueException::forIncorrectQueueFormat();
         }
 

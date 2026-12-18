@@ -91,6 +91,13 @@ final class PayloadTest extends TestCase
         $this->payload->setQueue('invalid queue name!');
     }
 
+    public function testSetQueueWithTrailingNewline(): void
+    {
+        $this->expectException(QueueException::class);
+
+        $this->payload->setQueue("queue\n");
+    }
+
     public function testSetQueueWithTooLongName(): void
     {
         $this->expectException(QueueException::class);
@@ -118,6 +125,13 @@ final class PayloadTest extends TestCase
         $this->expectException(QueueException::class);
 
         $this->payload->setPriority('invalid priority!');
+    }
+
+    public function testSetPriorityWithTrailingNewline(): void
+    {
+        $this->expectException(QueueException::class);
+
+        $this->payload->setPriority("high\n");
     }
 
     public function testSetPriorityWithTooLongName(): void
