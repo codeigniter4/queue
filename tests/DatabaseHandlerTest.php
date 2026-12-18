@@ -296,6 +296,18 @@ final class DatabaseHandlerTest extends TestCase
     /**
      * @throws ReflectionException
      */
+    public function testPushWithTrailingNewlineInQueueNameException(): void
+    {
+        $this->expectException(QueueException::class);
+        $this->expectExceptionMessage('The queue name should consists only lowercase letters or numbers.');
+
+        $handler = new DatabaseHandler($this->config);
+        $handler->push("queue\n", 'success', ['key' => 'value']);
+    }
+
+    /**
+     * @throws ReflectionException
+     */
     public function testPushWithTooLongQueueNameException(): void
     {
         $this->expectException(QueueException::class);

@@ -213,7 +213,7 @@ abstract class BaseHandler implements QueueInterface
      */
     protected function validateQueue(string $queue): void
     {
-        if (! preg_match('/^[a-z0-9_-]+$/', $queue)) {
+        if (! preg_match('/\A[a-z0-9_-]+\z/', $queue)) {
             throw QueueException::forIncorrectQueueFormat();
         }
 
