@@ -17,6 +17,7 @@ use CodeIgniter\Queue\Payloads\ChainBuilder;
 use CodeIgniter\Queue\Payloads\ChainElement;
 use CodeIgniter\Queue\Payloads\Payload;
 use CodeIgniter\Queue\Payloads\PayloadMetadata;
+use PHPUnit\Framework\MockObject\MockObject;
 use Tests\Support\TestCase;
 
 /**
@@ -25,7 +26,7 @@ use Tests\Support\TestCase;
 final class ChainElementTest extends TestCase
 {
     private Payload $payload;
-    private ChainBuilder $chainBuilder;
+    private ChainBuilder&MockObject $chainBuilder;
     private ChainElement $chainElement;
 
     protected function setUp(): void
@@ -64,7 +65,6 @@ final class ChainElementTest extends TestCase
         $nextPayload = new Payload('nextJob', ['nextKey' => 'nextValue']);
         $nextElement = new ChainElement($nextPayload, $this->chainBuilder);
 
-        /** @phpstan-ignore-next-line */
         $this->chainBuilder->expects($this->once())
             ->method('push')
             ->with('queue2', 'job2', ['data' => 'value2'])
