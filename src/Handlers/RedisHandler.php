@@ -244,7 +244,7 @@ class RedisHandler extends BaseHandler
     /**
      * Delete queue jobs
      *
-     * @throws QueueException|RedisException
+     * @throws QueueException
      */
     public function clear(?string $queue = null): bool
     {
