@@ -20,6 +20,7 @@ use CodeIgniter\Queue\Config\Queue as QueueConfig;
 use CodeIgniter\Queue\Entities\QueueJob;
 use CodeIgniter\Queue\Enums\Status;
 use CodeIgniter\Queue\Events\QueueEventManager;
+use CodeIgniter\Queue\Exceptions\QueueException;
 use CodeIgniter\Queue\Payloads\Payload;
 use CodeIgniter\Queue\Payloads\PayloadMetadata;
 use CodeIgniter\Queue\QueuePushResult;
@@ -243,26 +244,57 @@ class RedisHandler extends BaseHandler
     /**
      * Delete queue jobs
      *
-     * @throws RedisException
+     * @throws QueueException
      */
     public function clear(?string $queue = null): bool
     {
         if ($queue !== null) {
-            $result = ($keys = $this->redis->keys("queues:{$queue}:*")) ? (int) $this->redis->del($keys) > 0 : true;
-        } elseif ($keys = $this->redis->keys('queues:*')) {
-            $result = (int) $this->redis->del($keys) > 0;
-        } else {
-            $result = true;
+            // Reject glob metacharacters before building the key pattern.
+            $this->validateQueue($queue);
         }
 
-        if ($result) {
-            // Emit queue cleared event
-            QueueEventManager::queueCleared(
-                handler: $this->name(),
-                queue: $queue,
-            );
+        try {
+            $pattern = $queue === null ? 'queues:*' : "queues:{$queue}:*";
+            $keys    = $this->redis->keys($pattern);
+
+            if ($keys === false) {
+                log_message('error', 'Redis clear error: unable to list keys for pattern ' . $pattern . '.');
+
+                return false;
+            }
+
+            if ($keys !== []) {
+                // KEYS returns full key names, including the client prefix.
+                // DEL would apply the prefix again, so strip it first.
+                $prefix = (string) ($this->config->redis['prefix'] ?? '');
+
+                if ($prefix !== '') {
+                    $prefixLength = strlen($prefix);
+
+                    $keys = array_map(
+                        static fn (string $key): string => str_starts_with($key, $prefix) ? substr($key, $prefixLength) : $key,
+                        $keys,
+                    );
+                }
+
+                if ($this->redis->del($keys) === false) {
+                    log_message('error', 'Redis clear error: unable to delete keys for pattern ' . $pattern . '.');
+
+                    return false;
+                }
+            }
+        } catch (Throwable $e) {
+            log_message('error', 'Redis clear error: ' . $e->getMessage());
+
+            return false;
         }
 
-        return $result;
+        // Emit queue cleared event
+        QueueEventManager::queueCleared(
+            handler: $this->name(),
+            queue: $queue,
+        );
+
+        return true;
     }
 }

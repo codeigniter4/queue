@@ -19,6 +19,7 @@ use CodeIgniter\Queue\Exceptions\QueueException;
 use CodeIgniter\Queue\Handlers\PredisHandler;
 use CodeIgniter\Test\ReflectionHelper;
 use Exception;
+use PHPUnit\Framework\Attributes\DataProvider;
 use ReflectionException;
 use Tests\Support\Config\Queue as QueueConfig;
 use Tests\Support\Database\Seeds\TestRedisQueueSeeder;
@@ -373,6 +374,51 @@ final class PredisHandlerTest extends TestCase
 
         $result = $handler->clear();
         $this->assertTrue($result);
+    }
+
+    public function testClearWithPrefix(): void
+    {
+        $config                   = clone $this->config;
+        $config->predis['prefix'] = 'app:';
+
+        $handler = new PredisHandler($config);
+        $handler->push('queue1', 'success', ['key' => 'value']);
+
+        $predis = self::getPrivateProperty($handler, 'predis');
+        $this->assertGreaterThan(0, $predis->zcard('queues:queue1:default'));
+
+        $result = $handler->clear('queue1');
+        $this->assertTrue($result);
+        $this->assertSame(0, $predis->zcard('queues:queue1:default'));
+
+        // Clear all queues with prefix
+        $handler->push('queue1', 'success', ['key' => 'value']);
+        $this->assertTrue($handler->clear());
+        $this->assertCount(0, $predis->keys('queues:*'));
+    }
+
+    #[DataProvider('provideClearWithInvalidQueueNameThrowsException')]
+    public function testClearWithInvalidQueueNameThrowsException(string $invalidQueue, string $expectedMessage): void
+    {
+        $this->expectException(QueueException::class);
+        $this->expectExceptionMessage($expectedMessage);
+
+        $handler = new PredisHandler($this->config);
+        $handler->clear($invalidQueue);
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     */
+    public static function provideClearWithInvalidQueueNameThrowsException(): iterable
+    {
+        yield 'wildcard asterisk' => ['queue*', 'The queue name should consists only lowercase letters or numbers.'];
+
+        yield 'wildcard question mark' => ['queue?', 'The queue name should consists only lowercase letters or numbers.'];
+
+        yield 'exclamation mark' => ['queue!invalid', 'The queue name should consists only lowercase letters or numbers.'];
+
+        yield 'too long' => [str_repeat('a', 65), 'The queue name is too long. It should be no longer than 64 letters.'];
     }
 
     /**

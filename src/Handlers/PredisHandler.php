@@ -20,6 +20,7 @@ use CodeIgniter\Queue\Config\Queue as QueueConfig;
 use CodeIgniter\Queue\Entities\QueueJob;
 use CodeIgniter\Queue\Enums\Status;
 use CodeIgniter\Queue\Events\QueueEventManager;
+use CodeIgniter\Queue\Exceptions\QueueException;
 use CodeIgniter\Queue\Payloads\Payload;
 use CodeIgniter\Queue\Payloads\PayloadMetadata;
 use CodeIgniter\Queue\QueuePushResult;
@@ -203,25 +204,46 @@ class PredisHandler extends BaseHandler
 
     /**
      * Delete queue jobs
+     *
+     * @throws QueueException
      */
     public function clear(?string $queue = null): bool
     {
         if ($queue !== null) {
-            $keys   = $this->predis->keys("queues:{$queue}:*");
-            $result = $keys !== [] ? $this->predis->del($keys) > 0 : true;
-        } else {
-            $keys   = $this->predis->keys('queues:*');
-            $result = $keys !== [] ? $this->predis->del($keys) > 0 : true;
+            // Reject glob metacharacters before building the key pattern.
+            $this->validateQueue($queue);
         }
 
-        if ($result) {
-            // Emit queue cleared event
-            QueueEventManager::queueCleared(
-                handler: $this->name(),
-                queue: $queue,
-            );
+        try {
+            $pattern = $queue === null ? 'queues:*' : "queues:{$queue}:*";
+            $keys    = $this->predis->keys($pattern);
+
+            if ($keys !== []) {
+                // KEYS returns full key names, including the client prefix.
+                // DEL would apply the prefix again, so strip it first.
+                $prefix = (string) ($this->config->predis['prefix'] ?? '');
+
+                if ($prefix !== '') {
+                    $keys = array_map(
+                        static fn (string $key): string => str_starts_with($key, $prefix) ? substr($key, strlen($prefix)) : $key,
+                        $keys,
+                    );
+                }
+
+                $this->predis->del($keys);
+            }
+        } catch (Throwable $e) {
+            log_message('error', 'Predis clear error: ' . $e->getMessage());
+
+            return false;
         }
 
-        return $result;
+        // Emit queue cleared event
+        QueueEventManager::queueCleared(
+            handler: $this->name(),
+            queue: $queue,
+        );
+
+        return true;
     }
 }
