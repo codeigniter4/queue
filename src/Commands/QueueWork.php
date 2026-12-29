@@ -302,10 +302,12 @@ class QueueWork extends BaseCommand
         $payload   = $work->payload;
 
         $payloadMetadata = null;
+        $handler         = service('queue');
+        $handlerName     = $handler->name();
 
         // Emit job processing started event
         QueueEventManager::jobProcessingStarted(
-            handler: service('queue')->name(),
+            handler: $handlerName,
             queue: $work->queue,
             job: $work,
             metadata: [
@@ -324,12 +326,42 @@ class QueueWork extends BaseCommand
             $job   = new $class($payload['data']);
             $job->process();
 
-            // Mark as done
-            service('queue')->done($work);
+            // Mark as done in its own try/catch so a storage exception does not
+            // reschedule or fail an already processed job.
+            $done = false;
+
+            try {
+                $done = $handler->done($work);
+            } catch (Throwable $err) {
+                log_message('error', sprintf(
+                    'Queue: failed to mark job %s from queue %s as done with the %s handler: %s',
+                    $work->id,
+                    $work->queue,
+                    $handlerName,
+                    $err->getMessage(),
+                ));
+            }
+
+            if (! $done) {
+                if (! isset($err)) {
+                    log_message('error', sprintf(
+                        'Queue: failed to mark job %s from queue %s as done with the %s handler.',
+                        $work->id,
+                        $work->queue,
+                        $handlerName,
+                    ));
+                }
+
+                // Only RabbitMQ redelivers unacked jobs; skipping the chain
+                // for other handlers would permanently drop it.
+                if ($handlerName === 'rabbitmq') {
+                    return;
+                }
+            }
 
             // Emit job processing completed event
             QueueEventManager::jobProcessingCompleted(
-                handler: service('queue')->name(),
+                handler: $handlerName,
                 queue: $work->queue,
                 job: $work,
                 processingTime: microtime(true) - $startTime,
@@ -340,12 +372,20 @@ class QueueWork extends BaseCommand
 
             CLI::write('The processing of this job was successful', 'green');
 
-            // Check chained jobs
             $this->processNextJobInChain($payloadMetadata);
         } catch (Throwable $err) {
             if (isset($job) && ++$work->attempts < ($tries ?? $job->getTries())) {
                 // Schedule for later
-                service('queue')->later($work, $retryAfter ?? $job->getRetryAfter());
+                $retryAfter ??= $job->getRetryAfter();
+
+                if (! service('queue')->later($work, $retryAfter)) {
+                    log_message('error', sprintf(
+                        'Queue: failed to reschedule job %s from queue %s with the %s handler.',
+                        $work->id,
+                        $work->queue,
+                        service('queue')->name(),
+                    ));
+                }
             } else {
                 // Mark as failed
                 QueueEventManager::jobFailed(
@@ -359,7 +399,14 @@ class QueueWork extends BaseCommand
                     ],
                 );
 
-                service('queue')->failed($work, $err, $config->keepFailedJobs);
+                if (! service('queue')->failed($work, $err, $config->keepFailedJobs)) {
+                    log_message('error', sprintf(
+                        'Queue: failed to mark job %s from queue %s as failed with the %s handler.',
+                        $work->id,
+                        $work->queue,
+                        service('queue')->name(),
+                    ));
+                }
             }
             CLI::write('The processing of this job failed', 'red');
         } finally {
@@ -381,27 +428,60 @@ class QueueWork extends BaseCommand
         }
 
         $nextPayload = $payloadMetadata->getChainedJobs()->shift();
-        $priority    = $nextPayload->getPriority();
-        $delay       = $nextPayload->getDelay();
 
-        if ($priority !== null) {
-            service('queue')->setPriority($priority);
+        try {
+            $priority = $nextPayload->getPriority();
+            $delay    = $nextPayload->getDelay();
+
+            if ($priority !== null) {
+                service('queue')->setPriority($priority);
+            }
+
+            if ($delay !== null) {
+                service('queue')->setDelay($delay);
+            }
+
+            if ($payloadMetadata->hasChainedJobs()) {
+                $nextPayload->setChainedJobs($payloadMetadata->getChainedJobs());
+            }
+
+            $result = service('queue')->push(
+                $nextPayload->getQueue(),
+                $nextPayload->getJob(),
+                $nextPayload->getData(),
+                $nextPayload->getMetadata(),
+            );
+        } catch (Throwable $err) {
+            log_message('error', sprintf(
+                'Queue: failed to process the next job in the chain (%s in queue %s): %s',
+                $nextPayload->getJob(),
+                $nextPayload->getQueue(),
+                $err->getMessage(),
+            ));
+            CLI::write('The next job in the chain could not be queued.', 'red');
+
+            return;
         }
 
-        if ($delay !== null) {
-            service('queue')->setDelay($delay);
-        }
+        if (! $result->getStatus()) {
+            $error = $result->getError() ?? 'Unknown error.';
 
-        if ($payloadMetadata->hasChainedJobs()) {
-            $nextPayload->setChainedJobs($payloadMetadata->getChainedJobs());
-        }
+            log_message('error', sprintf(
+                'Queue: failed to place chained job %s in the queue %s: %s',
+                $nextPayload->getJob(),
+                $nextPayload->getQueue(),
+                $error,
+            ));
 
-        service('queue')->push(
-            $nextPayload->getQueue(),
-            $nextPayload->getJob(),
-            $nextPayload->getData(),
-            $nextPayload->getMetadata(),
-        );
+            CLI::write(sprintf(
+                'Chained job: %s could not be placed in the queue: %s. %s',
+                $nextPayload->getJob(),
+                $nextPayload->getQueue(),
+                $error,
+            ), 'red');
+
+            return;
+        }
 
         CLI::write(sprintf('Chained job: %s has been placed in the queue: %s', $nextPayload->getJob(), $nextPayload->getQueue()), 'green');
     }
