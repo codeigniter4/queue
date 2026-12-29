@@ -87,4 +87,5 @@ nav:
   - Running queues: running-queues.md
   - Commands: commands.md
   - Events: events.md
+  - Upgrading: upgrading.md
   - Troubleshooting: troubleshooting.md
