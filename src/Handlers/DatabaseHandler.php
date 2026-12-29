@@ -94,7 +94,7 @@ class DatabaseHandler extends BaseHandler
             return QueuePushResult::failure($e->getMessage());
         }
 
-        if ($jobId === 0) {
+        if ($jobId === false || $jobId === 0) {
             $err = new RuntimeException('Failed to insert job into the database.');
             QueueEventManager::jobPushFailed(
                 handler: $this->name(),
