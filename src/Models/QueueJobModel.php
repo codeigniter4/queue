@@ -160,23 +160,40 @@ class QueueJobModel extends Model
         $builder = $this->setPriority($builder, $priority);
         $sql     = $builder->getCompiledSelect();
 
-        $query = $this->db->query($this->skipLocked($sql));
-        if ($query === false) {
-            $this->db->transComplete();
+        $row       = null;
+        $committed = false;
 
-            return null;
+        try {
+            $query = $this->db->query($this->skipLocked($sql));
+
+            if ($query === false) {
+                return null;
+            }
+
+            /** @var QueueJob|null $row */
+            $row = $query->getCustomRowObject(0, QueueJob::class);
+
+            if ($row === null) {
+                return null;
+            }
+
+            // Change status. The job must not be processed unless the
+            // reservation is confirmed by exactly one affected row.
+            $updated = $this->builder()
+                ->where('id', $row->id)
+                ->where('status', Status::PENDING->value)
+                ->update(['status' => Status::RESERVED->value]);
+
+            if ($updated === false || $this->db->affectedRows() !== 1) {
+                return null;
+            }
+        } finally {
+            // Always close the transaction, even when a query fails or the
+            // reservation cannot be confirmed.
+            $committed = $this->db->transComplete();
         }
-        /** @var QueueJob|null $row */
-        $row = $query->getCustomRowObject(0, QueueJob::class);
 
-        if ($row !== null) {
-            // Change status
-            $this->update($row->id, ['status' => Status::RESERVED->value]);
-        }
-        // Complete transaction
-        $this->db->transComplete();
-
-        return $row;
+        return $committed ? $row : null;
     }
 
     /**
